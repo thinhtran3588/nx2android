@@ -72,7 +72,7 @@ def sd_warning():   # right of the Port tab's "Game data on the SD card" box
 class PortTab(QWidget):
     def __init__(self, win):
         super().__init__()
-        self.win, self.info, self.result, self.items, self.t0 = win, None, None, {}, 0
+        self.win, self.info, self.result, self.items, self.t0, self.asked = win, None, None, {}, 0, 0
         self.porter = Porter(self); self.porter.event.connect(self.on_event); self.porter.finished.connect(self.on_finished)
         v = QVBoxLayout(self)
 
@@ -107,11 +107,11 @@ class PortTab(QWidget):
         self.package = QLineEdit(); self.package.setPlaceholderText('the profile\'s package')   # porter port --package: a test install beside the player's other build
         self.package.setToolTip('Install under another package than the profile\'s (org.nx2a.<game>.test), beside your other build of the game.\n'
                                 'An app of another package has its own saves.')
-        self.fps60 = QCheckBox('60 fps (the profile\'s own frame-rate cap, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub)')
+        self.fps60 = QCheckBox('60 fps (the profile\'s own frame-rate cap or patch, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub)')
         self.touch = QCheckBox('Touch game: start with the on-screen gamepad hidden, so every touch but the menu button\'s goes to the game (the pause menu shows it again)')   # porter port --touch
         self.no_menu_button = QCheckBox('No menu button: hide the on-screen menu button; the Back gesture or key, or a controller\'s Home/Menu key, opens the menu (port again to show it)')   # porter port --no-menu-button
         self.driver = QLineEdit(); self.driver.setPlaceholderText('the device\'s own')   # porter port --vulkan-driver
-        self.driver.setToolTip('A Vulkan driver library (.so) to pack in the APK and use instead of the device\'s own,\n'
+        self.driver.setToolTip('A Vulkan driver library (.so), or a driver\'s folder whose meta.json names it, to pack in the APK and use instead of the device\'s own,\n'
                                'such as Mesa\'s Turnip for Adreno GPUs. Empty: the device\'s driver.\n'
                                'If the library does not load on the device, the app uses the device\'s driver.')
         self.shared_font = QLineEdit(); self.shared_font.setPlaceholderText('the device\'s Roboto')   # porter port --shared-font
@@ -144,7 +144,7 @@ class PortTab(QWidget):
         f.addRow('RomFS on the device', romfs); f.addRow('', self.romfs_push); sd_row = QWidget(); sr = QHBoxLayout(sd_row); sr.setContentsMargins(0, 0, 0, 0); sr.addWidget(self.romfs_sd); sr.addWidget(self.romfs_sd_warn); sr.addStretch(1)
         f.addRow('', sd_row)
         f.addRow('Package', self.package); f.addRow('versionCode offset', self.vercode); f.addRow('Extra address space', headroom)
-        f.addRow('Vulkan driver', path_row(self.driver, self.pick_driver))
+        f.addRow('Vulkan driver', path_row(self.driver, self.pick_driver, self.pick_driver_folder, 'Folder…'))
         f.addRow('System font', path_row(self.shared_font, self.pick_shared_font))
         f.addRow('Mods', path_row(self.mods, self.pick_mod_file, self.pick_mod_folder, 'Folder…')); f.addRow('Picture aspect', aspect)
         f.addRow('', self.fps60); f.addRow('', self.touch); f.addRow('', self.no_menu_button); f.addRow('', self.mt_replay); f.addRow('', self.debug); f.addRow('', self.experimental)
@@ -190,6 +190,10 @@ class PortTab(QWidget):
         p = QFileDialog.getOpenFileName(self, 'Vulkan driver', self.driver.text() or str(Path.home()), 'Vulkan driver (*.so)')[0]
         if p: self.driver.setText(p)
 
+    def pick_driver_folder(self):   # a driver's folder, as driver packages ship it: porter takes the library its meta.json names (porter/driver.py library)
+        d = QFileDialog.getExistingDirectory(self, 'Vulkan driver folder (with meta.json)', self.driver.text() or str(Path.home()))
+        if d: self.driver.setText(d)
+
     def pick_shared_font(self):
         p = QFileDialog.getOpenFileName(self, 'System font', self.shared_font.text() or str(Path.home()), 'TrueType font (*.ttf)')[0]
         if p: self.shared_font.setText(p)
@@ -210,11 +214,14 @@ class PortTab(QWidget):
     def inspect(self):
         d = self.folder.text().strip()
         self.info = None; self.port_btn.setEnabled(False)
+        self.asked += 1; n = self.asked   # only the last folder's answer counts: a big dump's comes after that of a folder chosen later
         if not d: return
         if not Path(d).is_dir() and not Path(d).is_file(): self.card.setText(f'<span style="color:#c62828">Not a folder or dump file: {d}</span>'); return
         self.card.setText('Reading the game folder…')
-        def failed(message, code): self.on_inspect({'error': 'Could not inspect the game folder:\n' + message}, code)
-        call_json(self, ['inspect', d, '--json'], self.on_inspect, failed=failed)
+        def got(info, code):
+            if n == self.asked: self.on_inspect(info, code)
+        def failed(message, code): got({'error': 'Could not inspect the game folder:\n' + message}, code)
+        call_json(self, ['inspect', d, '--json'], got, failed=failed)
 
     def on_inspect(self, info, code):
         err = info
@@ -287,15 +294,15 @@ class PortTab(QWidget):
         args = ['install', self.result['data'], '--apk', self.result['apk'], '--progress', 'json']
         if self.device.currentData(): args += ['--device', self.device.currentData()]
         if self.replace_signer.isChecked(): args.append('--replace-signer')
-        self.run(args + self.romfs_args())
+        self.run(args + self.romfs_args(), keep=True)
 
     def romfs_args(self):   # porter install --romfs-at / --romfs-push (porter/install.py)
         if self.romfs_sd.isChecked(): return ['--romfs-at', 'sd']
         return (['--romfs-at', self.romfs_at.text().strip()] if self.romfs_at.text().strip() else []) + (['--romfs-push'] if self.romfs_push.isChecked() else [])   # empty: as the device has it (an SD install's card folder too); "app" brings the RomFS back from the card
 
-    def run(self, args):
+    def run(self, args, keep=False):   # keep: an install of the last port, which stays the one the two buttons are for (porter install sends no result)
         self.stages.clear(); self.items = {}; self.log.clear(); self.prog.setValue(0); self.step.setText('starting…')
-        self.result = None; self.t0 = time.time(); self.cancelled = False
+        self.result = self.result if keep else None; self.t0 = time.time(); self.cancelled = False
         for b in (self.port_btn, self.open_btn, self.inst_btn): b.setEnabled(False)
         self.cancel_btn.setEnabled(True)
         self.append('$ porter ' + ' '.join(f'"{a}"' if ' ' in a else a for a in args))
@@ -347,10 +354,10 @@ class PortTab(QWidget):
     def on_finished(self, code):
         self.cancel_btn.setEnabled(False)
         self.update_port_button()
+        if self.result: self.open_btn.setEnabled(True); self.inst_btn.setEnabled(True)   # after a failed install too: to try it again
         took = hms(time.time() - self.t0)
         if code == 0:
             self.step.setText(f'done in {took}'); self.prog.setRange(0, 1000); self.prog.setValue(1000)
-            if self.result: self.open_btn.setEnabled(True); self.inst_btn.setEnabled(True)
         else:
             self.step.setText('cancelled' if self.cancelled or code == 130 else f'failed after {took} (the log says why)')
             self.prog.setRange(0, 1000); self.prog.setValue(0)
@@ -580,6 +587,10 @@ class Window(QMainWindow):
     def set_ready(self, ok):   # the first check: a missing requirement opens the Setup tab
         if self.first and not ok: self.tabs.setCurrentWidget(self.setup)
         self.first = False
+
+    def closeEvent(self, ev):   # a running port, install or download ends with the window: Qt would end porter alone, not the dotnet, clang and adb it started
+        for p in (self.port.porter, self.setup.fetch): p.stop()
+        super().closeEvent(ev)
 
 
 def main(argv):

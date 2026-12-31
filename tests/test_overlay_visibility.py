@@ -35,7 +35,12 @@ class OverlayVisibility(unittest.TestCase):
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
+#ifdef _WIN32  // MinGW (the Windows release runner) has no setenv; "NAME=" removes the variable
+static int setenv(const char *k, const char *v, int o) { char s[256]; (void)o; snprintf(s, sizeof s, "%s=%s", k, v); return _putenv(s); }
+static int unsetenv(const char *k) { char s[256]; snprintf(s, sizeof s, "%s=", k); return _putenv(s); }
+#endif
 #include "front.h"
 #include "overlay_layout.h"
 #include "pad_slots.h"
@@ -47,9 +52,11 @@ static int g_menu_reveal_ptr = -1;
 #define MENU_FADE_NS    500000000ll
 static _Atomic int g_cust[2][2][OV_N][4];
 static _Atomic int g_set_rumble, g_set_fps, g_set_sr, g_set_labels, g_menu_tab, g_sv_st, g_set_zone, g_set_touch, g_set_display, g_fps_ver, g_stick_at[2][2], g_menu;
+static _Atomic int g_menu_exit_armed;   // front_android.c: Exit game armed (one press; the next press on it ends the game)
 static int layout, saves;
 int dm_menu_external_size_available(void) { return 0; }
-int dm_menu_audio_available(void) { return 0; }
+int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
+int dm_menu_audio_available(void) { return 0; }   // (dm_menu_mode_available: front_android.c's own, in the copied part)
 int dm_overlay_layout(void) { return layout; }
 float dm_overlay_scale(void) { return 1; }
 int dm_external_active(void) { return 0; }
@@ -64,6 +71,19 @@ static int dm_opmode(void) { return 0; }
 static void dm_set_opmode(int mode) { (void)mode; }
 static int pad_labels(void) { return 0; }
 static void menu_tab(int tab) { (void)tab; }
+static void dm_lan_hold(int held) { (void)held; }   // hle_ldn.c, and front_android.c's copy of its view
+static int dm_lan_held(void) { return 0; }
+static void lan_refresh(void) {}
+static _Atomic int g_set_lan, g_set_lan_ps;
+static void *g_act;
+static void dm_lan_android_start(void *act) { (void)act; }   // lan_android.c: the Wi-Fi locks
+static void dm_lan_android_power_save(int on) { (void)on; }   // lan_android.c: the Wi-Fi lock follows the power save switch
+static void dm_lan_android_hold(int held) { (void)held; }   // lan_android.c: the Wi-Fi locks follow Local Play
+static void hold_sync(void) {}
+static void *lan_name_entry(void *arg) { return arg; }   // the user name's text entry (no thread is started here)
+#define pthread_t int
+#define pthread_create(t, attr, fn, arg) ((void)(t), (void)(attr), (void)(fn), (void)(arg), 1)
+#define pthread_detach(t) ((void)(t))
 static void menu_display(int v) { atomic_store(&g_set_display, v); }
 static int fps_opt_press(int item) { (void)item; return 0; }
 static void ed_open(void) {}
@@ -72,7 +92,11 @@ static void save_export(void) {}
 static void *g_audio_menu_method, *g_external_size_menu_method;
 static void menu_java(void *method, const char *name) { (void)method; (void)name; }
 static void menu_close(void) {}
+static int exits;
+static void menu_exit(void) { exits++; }   // front_android.c: the armed Exit game's second press ends the game
 static void dm_overlay_redraw(void) {}
+static int profile_fps_target;
+static int dm_pacing_target(const char **src) { const char *e = getenv("DM_FPS_TARGET"); (void)src; return e ? atoi(e) : profile_fps_target; }   // dm_pacing.c
 ''' + menu_btn + visible + hidden + fade + hit + menu + r'''
 // Synthetic Android events. The production dispatch and touch handlers below consume them.
 enum { AINPUT_SOURCE_TOUCHSCREEN = 1, AINPUT_SOURCE_GAMEPAD = 2, AINPUT_SOURCE_JOYSTICK = 4, AINPUT_SOURCE_KEYBOARD = 8 };
@@ -497,6 +521,15 @@ static void menu_autohide(void) {
 int main(int argc, char **argv) {
     assert(argc == 2); int test = atoi(argv[1]);
     if (test == 12) { for (layout = 0; layout < 2; layout++) menu_autohide(); return 0; }
+    if (test == 13) {   // Exit game: the first press arms ("Exit game?"), the second ends the game; any other row's press takes it back to plain
+        menu_do(OVM_EXIT);
+        assert(exits == 0 && atomic_load(&g_menu_exit_armed) == 1);
+        menu_do(OVM_EXIT);
+        assert(exits == 1);
+        menu_do(OVM_SHARP);   // (the slider's row does nothing: here it only stands for "another row")
+        assert(atomic_load(&g_menu_exit_armed) == 0);
+        return 0;
+    }
     if (test == 10) { players(); return 0; }
     if (test == 11) { for (layout = 0; layout < 2; layout++) edge_stick(); return 0; }
     if (test == 9) { for (layout = 0; layout < 2; layout++) no_menu_button(); return 0; }
@@ -523,6 +556,10 @@ int main(int argc, char **argv) {
             assert(saves == 1 && dm_overlay_visible() == 1); controls(1);
             menu_do(OVM_OVERLAY);
             assert(saves == 2 && dm_overlay_visible() == 2); controls(0);
+            profile_fps_target = 60; assert(dm_overlay_rate60()); profile_fps_target = 0;   // no DM_FPS_TARGET: the profile's fps_target
+            setenv("DM_FPS_TARGET", "30", 1); menu_do(OVM_RATE); assert(!dm_overlay_rate60() && !g_set_rate);   // Frame rate: only where the profile offers it
+            setenv("DM_FPS_CHOICE", "1", 1); menu_do(OVM_RATE); assert(dm_overlay_rate60() && g_set_rate == 60 && !strcmp(getenv("DM_FPS_TARGET"), "60"));
+            menu_do(OVM_RATE); assert(!dm_overlay_rate60() && g_set_rate == 30); unsetenv("DM_FPS_CHOICE"); unsetenv("DM_FPS_TARGET"); atomic_store(&g_set_rate, 0);
             menu_do(OVM_DISPLAY); assert(atomic_load(&g_set_display) == OV_FILL); menu_do(OVM_DISPLAY); menu_do(OVM_DISPLAY);   // a press steps Fit, Fill, Stretch and round
             assert(atomic_load(&g_set_display) == OV_FIT);
         }
@@ -582,6 +619,9 @@ int main(int argc, char **argv) {
 
     def test_menu_button_autohide_reveals_fades_and_opens(self):
         self.run_case(12)
+
+    def test_exit_game_arms_then_exits_on_the_second_press(self):
+        self.run_case(13)
 
 
 if __name__ == '__main__':

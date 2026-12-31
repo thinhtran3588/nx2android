@@ -7,7 +7,8 @@
 // The frame-rate target: 0 (the game's own limit), 30 or 60. The profile's fps_target, DM_FPS_TARGET over it; another value is logged and gives 0.
 // *src (when not NULL) names where it came from, for logs.
 int dm_pacing_target(const char **src);
-// The 30 fps ceiling the profile keeps (fps_ceiling), DM_FPS_CEILING over it (porter --fps60 writes 0). 30 or 0
+// The 30 fps ceiling the profile keeps (fps_ceiling), DM_FPS_CEILING over it (porter --fps60 writes 0). 30 or 0. With DM_FPS_CHOICE=1 the pause menu's
+// Frame rate row lifts it at 60 (DM_FPS_TARGET) and puts it back at 30 while the game runs, so callers ask each time
 int dm_pacing_ceiling(void);
 // Whether late frames may raise the frame step's hold above the cap's vsyncs (fps_hold; DM_FPS_HOLD=off turns it off)
 int dm_pacing_hold(const char **src);
@@ -19,6 +20,8 @@ int dm_pacing_adaptive(int *explicit_set);
 int dm_pacing_pin(void);
 // The percentile of frame work the governor judges for a step up (DM_ADAPT_UP_PCT, 1..99, default 90)
 int dm_pacing_up_pct(void);
+// Seconds at a lower rate before the governor tries the higher one on frames that only fit the lower (DM_ADAPT_RETRY, 0..300, default 10; 0 = never)
+int dm_pacing_retry(void);
 // Whether the window asks the display for the game's own rate (DM_VK_WINDOW_GAME_RATE=1)
 int dm_pacing_window_game_rate(void);
 // GPU turbo: 0 off, 1 on, 2 auto, 3 when needed (DM_GPU_TURBO=1 / auto / need)

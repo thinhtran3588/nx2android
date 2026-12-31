@@ -10,6 +10,7 @@
 //      then finds the DeviceSink command in the command list (a no-op for the CPU processor) and clamps its input mix buffers (int32 holding 16-bit range) to int16 stereo for AudioOut (hle_audio.c).
 // Command list format (SDK 16): header +0x04 command count, +0x08 mix buffer address, +0x10 buffer count, +0x14 samples per frame, +0x18 sample rate, commands from +0x20;
 //   each command +0x00 magic 0xcafebabe, +0x04 enabled, +0x05 command ID (DeviceSink = 0x13), +0x06 size; DeviceSink +0x128 upsampler buffer, +0x130 input count, +0x134 input indices (s16).
+#include <stdarg.h>
 #include "hle.h"
 #include <math.h>
 #include <stdatomic.h>
@@ -106,11 +107,22 @@ static int g_ev_layout;   // 1: the handle's second word is the event itself (SD
 // Reading the state differs with the layout: the second word itself is the SystemEventType under layout 1, so a slot-style dereference would read the event's own first field and,
 // on a replacement, write the host's event over it -- OCTOPATH TRAVELER (SDK 3.5.1) crashed there and stays on the old path (no check). FM24 Touch (SDK 16) and Refunct
 // (SDK 6.4.0) both destroy the event after opening the renderer, as the service holds its own handle on the Switch
+// The state byte alone does not tell a live event from memory reused since: Dokyusei: Bangin' Summer (SDK 17) passes an event on its stack and destroys it right after the open. By the
+// first render the byte was leftover data (0, 32, 72, 120 ...), and in about 1 of 4 starts it was 1 or 2: the SDK then signalled that memory (SIGSEGV or an abort within 1 s of the start).
+// So a local event (state 1) must also keep what it had at the open: its state, and the three bytes EventType never changes while it lives (InitializeEvent writes +0x11 initially
+// signalled, +0x12 clear mode, +0x13 initialised; FinalizeEvent clears the last: SDK 17 sdk+0x12f810, +0x12f870), and its wait list's two pointers are never NULL
+static uint8_t g_ev_st0, g_ev_fix0[3];
+static int ev_alive(const uint8_t *ev) {
+    uint8_t st = ev[0x28]; if (st != 1 && st != 2) return 0;
+    if (g_ev_layout != 2) return 1;
+    if (st != g_ev_st0) return 0;
+    return st == 2 || (!memcmp(ev + 0x11, g_ev_fix0, sizeof g_ev_fix0) && ((void *const *)ev)[0] && ((void *const *)ev)[1]);
+}
 static void ev_check(void) {
     if (!g_ev_layout || g_ev_layout == 3 || !g_handle[1]) return;   // layout 3: the host owns the binding, nothing to replace
     void *ev = g_ev_layout == 1 ? g_handle[1] : *(void **)g_handle[1];
     if (!ev) return;   // a layout 2 open with a NULL slot stayed untouched before (no event to reconcile)
-    uint8_t st = ((const uint8_t *)ev)[0x28]; if (st == 1 || st == 2) return;
+    uint8_t st = ((const uint8_t *)ev)[0x28]; if (ev_alive(ev)) return;
     static uint64_t own[32]; static int made;
     if (!made) { Result (*cse)(void *, int, int) = gsym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"); Result rc = cse ? cse(own, 1, 0) : RES_FAIL; made = 1;
                  LOG("audren: the renderer's event %p is no longer an event (state %d): the SDK signals one of the host's instead (%#x)", ev, st, rc); }
@@ -256,7 +268,8 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
           int clear = ((const uint8_t *)ev0)[0x12];   // the local event's clear mode (EventType +0x12), kept
           static void (*destroy)(void *); if (!destroy) destroy = gsym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
           if (destroy) { destroy(ev0); hle_rebind_system_event(ev0, clear); st = ((const uint8_t *)ev0)[0x28]; g_ev_layout = st == 2 ? 3 : 0; } }
-      else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0; }
+      else if (ev0 && !DM_SDK_OLD(dm_sdk_major())) { void **slot = (void **)ev0; void *ev1 = *slot; st = ev1 ? ((const uint8_t *)ev1)[0x28] : 0; g_ev_layout = (st == 1 || st == 2) && ev1 == ev ? 2 : 0;
+          if (g_ev_layout == 2) { g_ev_st0 = st; memcpy(g_ev_fix0, (const uint8_t *)ev1 + 0x11, sizeof g_ev_fix0); } }
       LOG("audren: renderer event %p state %d at open (the renderer's event check %s%s)", ev0, st, g_ev_layout ? "on, " : "off", g_ev_layout == 1 ? "the second word is the event" : g_ev_layout == 2 ? "a slot" : g_ev_layout == 3 ? "made inter-process, signalled by its handle" : ""); }
     atomic_store(&g_open, 1);
     g_render_tt = dm_guest_thread_spawn(render_main, NULL, 9, 0x10000);
@@ -415,6 +428,16 @@ static int capture(const uint8_t *cl, size_t len, int16_t *dst) {
     }
     return 0;
 }
+// The host's own part of a render on the thread's big host stack (hle_bigstack.c; no switch on a host thread): a catch-up frame renders on the game's sound thread, which only expects the update's
+// copying and can have a small stack. Muv-Luv Remastered's (fz::sound::PcmChannel) ran past its bottom in the LOG of render_once: SIGSEGV in fprintf after 31 s, only when that line was due
+uint64_t dm_bigstack_call(uint64_t (*fn)(void *), void *arg);
+typedef struct { const uint8_t *cl; size_t n; int16_t *dst; } capture_arg;
+static uint64_t capture_fn(void *p) { capture_arg *a = p; return (uint64_t)(int64_t)capture(a->cl, a->n, a->dst); }
+static int capture_big(const uint8_t *cl, size_t n, int16_t *dst) { capture_arg a = {cl, n, dst}; return (int)(int64_t)dm_bigstack_call(capture_fn, &a); }
+typedef struct { const char *fmt; va_list ap; } log_arg;
+static uint64_t log_fn(void *p) { log_arg *a = p; char t[512]; vsnprintf(t, sizeof t, a->fmt, a->ap); LOG("%s", t); return 0; }
+__attribute__((format(printf, 1, 2))) static void LOG_BIG(const char *fmt, ...) { log_arg a; a.fmt = fmt; va_start(a.ap, fmt); dm_bigstack_call(log_fn, &a); va_end(a.ap); }
+
 // Render one frame (generate commands + CPU processing); dst = output (stereo int16, *nout samples). The two callers (render thread, catch-up) are serialized by a host lock: they share one command buffer
 static pthread_mutex_t g_render_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_updates, g_renders, g_catchups;
@@ -471,7 +494,7 @@ static Result render_once(uint8_t *sys, int16_t *dst, int *nout) {
         // SdkMutexType is looked up only when the SDK uses it: SDK 3.5.1 has none (OCTOPATH TRAVELER: LockMutex at +0x1f8)
         if (!gen20 && update_lock(&mu_off, &os_mutex) && os_mutex) { lock = gsym("_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"); unlock = gsym("_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE"); }
         else { lock = gsym("_ZN2nn2os12SdkMutexType4LockEv"); unlock = gsym("_ZN2nn2os12SdkMutexType6UnlockEv"); }
-        LOG("audren: AudioRenderSystem in the SDK %s layout (update lock %s at +%#zx)", gen20 ? "20" : "16", os_mutex ? "nn::os::MutexType" : "SdkMutexType", mu_off);
+        LOG_BIG("audren: AudioRenderSystem in the SDK %s layout (update lock %s at +%#zx)", gen20 ? "20" : "16", os_mutex ? "nn::os::MutexType" : "SdkMutexType", mu_off);
         tmax = gsym("_ZN2nn5audio3dsp20CommandListProcessor17SetProcessTimeMaxEj"); setup = gsym("_ZN2nn5audio3dsp20CommandListProcessor5SetupEPKvm");
         process = gsym("_ZN2nn5audio3dsp20CommandListProcessor7ProcessEv");
     }
@@ -488,10 +511,10 @@ static Result render_once(uint8_t *sys, int16_t *dst, int *nout) {
     atomic_fetch_add(&g_renders, 1);
     uint64_t proc[16] __attribute__((aligned(16))) = {0};   // CommandListProcessor (0x58 bytes; 0x60 in SDK 21, whose Process reads +0x58)
     tmax(proc, 0xffffffffu); setup(proc, cl, n); process(proc);
-    if (dst) *nout = capture(cl, n, dst);
+    if (dst) *nout = capture_big(cl, n, dst);
     // render time per frame (budget: 5 ms per frame): mean / max every 2000 frames
     static uint64_t sum, mx, cnt; uint64_t d = now_ns() - t0; sum += d; if (d > mx) mx = d;
-    if (++cnt == 2000) { LOG("audren: render time mean %.2f ms / max %.2f ms (5 ms budget per frame, last 2000 frames); catch-up renders so far %llu", sum / 2000 / 1e6, mx / 1e6, (unsigned long long)atomic_load(&g_catchups)); sum = mx = cnt = 0; }
+    if (++cnt == 2000) { LOG_BIG("audren: render time mean %.2f ms / max %.2f ms (5 ms budget per frame, last 2000 frames); catch-up renders so far %llu", sum / 2000 / 1e6, mx / 1e6, (unsigned long long)atomic_load(&g_catchups)); sum = mx = cnt = 0; }
     pthread_mutex_unlock(&g_render_mu);
     return RES_OK;
 }
@@ -519,6 +542,8 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem29ExecuteAudioRendererRendering
 // queue was full ran it at 11,000 updates a second on one core, the game's sound about 50 times faster than the output. Waiting keeps the queue full instead: the render thread then
 // only plays queued frames, and the driver's own updates render every frame. A queued frame does not signal the renderer event: the SDK signals it in each render, and a game woken by a
 // queued frame updated with nothing rendered since, which rendered the next catch-up frame, and so on (Big Brain Academy: Brain vs. Brain, one catch-up per update instead of 37 a run)
+// This hook and render_once stay on the caller's stack: they run the SDK's own code (Update, GenerateCommand, Process), and what stops a guest thread (hle_thread.c on_pause_sig) reports its sp
+// to the game's garbage collector, which scans the stack from there. Only the host's part goes to the big stack (capture_big, LOG_BIG)
 HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer update: if nothing was rendered since the last update, render a catch-up frame first (so effects get initialized), then hand over to the SDK",
           Result, h_ars_Update, uint8_t *sys, void *o, size_t on, void *p, size_t pn, const void *in, size_t inn) {
     static Result (*orig)(void *, void *, size_t, void *, size_t, const void *, size_t); if (!orig) orig = gsym("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm");
@@ -532,13 +557,13 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
     // (KTGL) updates twice per renderer event, 0.05-0.4 ms apart, so every second update rendered a catch-up frame (55 a second): its voices stream from looping buffers
     // that the game refills once per renderer event, which a catch-up frame does not signal, so the extra frames ran the play position past the refill and replayed the
     // buffer's previous 20 ms: 45% of the output blocks were copies of the block 4 frames earlier, heard as a buzz or stutter in music and voices
-    static long long cu_max = -2; if (cu_max == -2) { const char *e = getenv("DM_AUDREN_CATCHUP_FRAMES"); cu_max = e && *e ? atoll(e) : -1; if (cu_max >= 0) LOG("audren: catch-up frames only in the first %lld rendered frames (DM_AUDREN_CATCHUP_FRAMES)", cu_max); }
+    static long long cu_max = -2; if (cu_max == -2) { const char *e = getenv("DM_AUDREN_CATCHUP_FRAMES"); cu_max = e && *e ? atoll(e) : -1; if (cu_max >= 0) LOG_BIG("audren: catch-up frames only in the first %lld rendered frames (DM_AUDREN_CATCHUP_FRAMES)", cu_max); }
     if (last_r != ~0ull && r == last_r && (cu_max < 0 || r < (uint64_t)cu_max)) {
         uint64_t c = atomic_fetch_add(&g_catchups, 1) + 1;
-        if (c <= 3) LOG("audren: no frame rendered before update %llu, rendering a catch-up frame first (%llu so far)", (unsigned long long)u, (unsigned long long)c);
+        if (c <= 3) LOG_BIG("audren: no frame rendered before update %llu, rendering a catch-up frame first (%llu so far)", (unsigned long long)u, (unsigned long long)c);
         // DM_AUDREN_TRACE: the next 300 catch-ups with the calling thread, the time since the previous update and the frames queued ahead: a late sound thread that then updates
         // twice in a burst (gap above 5 ms, then under 1 ms) is a scheduling problem; updates evenly about 6-7 ms apart are the game's own pace
-        if (tr && atomic_fetch_add(&ntr, 1) < 300) LOG("audren: catch-up at update %llu on thread %#lx, %.2f ms after the previous update, %u frames queued", (unsigned long long)u,
+        if (tr && atomic_fetch_add(&ntr, 1) < 300) LOG_BIG("audren: catch-up at update %llu on thread %#lx, %.2f ms after the previous update, %u frames queued", (unsigned long long)u,
             (unsigned long)pthread_self(), gap / 1e6, atomic_load(&g_cq_tail) - atomic_load(&g_cq_head));
         uint32_t t = atomic_load(&g_cq_tail);
         if (t - atomic_load(&g_cq_head) >= CQ) {   // queue full: wait for the render thread to play one (every 5 ms), so catch-up frames keep real time; at most 50 ms (an output that stopped)
@@ -554,7 +579,7 @@ HLE_FORCE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", "renderer
         }
         pthread_mutex_unlock(&g_order_mu);
     }
-    if (tr && u < 200) LOG("audren update #%llu t=%.3f ms, %llu frames rendered since the last update", (unsigned long long)u, now_ns() / 1e6, (unsigned long long)(atomic_load(&g_renders) - (last_r == ~0ull ? 0 : last_r)));
+    if (tr && u < 200) LOG_BIG("audren update #%llu t=%.3f ms, %llu frames rendered since the last update", (unsigned long long)u, now_ns() / 1e6, (unsigned long long)(atomic_load(&g_renders) - (last_r == ~0ull ? 0 : last_r)));
     Result res = orig(sys, o, on, p, pn, in, inn);
     last_r = atomic_load(&g_renders);
     return res;

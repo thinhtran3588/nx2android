@@ -39,10 +39,16 @@ float dm_overlay_scale(void) { return 1; }
 int dm_overlay_custom(int l,int c,float*x,float*y,float*s) {(void)l;(void)c;(void)x;(void)y;*s=1;return 0;}
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_mode_available(void) { return 1; }
+int dm_menu_rate_available(void) { return 0; }
 int dm_menu_btn_available(void) { return 1; }
 int dm_menu_btn_autohide(void) { return 0; }
+int dm_menu_exit_armed(void) { return 0; }   // gfx_vk_present.c's bottom row asks it (the armed Exit game)
+int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
+int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
 int dm_overlay_stick_zone(void) { return 0; }   // (the Stick area row's segments)
 int dm_overlay_display(void) { return 0; }   // (the Display row's segments)
+int dm_overlay_rate60(void) { return 0; }   // (the Frame rate row's segments)
 int dm_touch_passthrough(void) { return 0; }
 int dm_save_note(char *s,int n) { if(n)s[0]=0;return OVX_IDLE; }
 ''' + draw + menu + r'''
@@ -56,7 +62,7 @@ int main(int argc,char **argv) {
         float p[4];ov_menu_rect(screens[k][0],screens[k][1],p);
         unsigned w=(unsigned)(p[2]/2)+1,h=(unsigned)(p[3]/2)+1;
         uint8_t *pixels=calloc((size_t)w*h,4);assert(pixels);
-        int state=(1<<8)|(((60-OV_OPACITY_MIN)/5)<<9)|(3<<13);
+        int state=(1<<8)|(3<<9);   // the Game tab: bits 9..12 hold its sharpness step
         ov_canvas cv={pixels,w,0,0,w,h};ov_menu_panel(&cv,state,0);
         float r[4];ov_menu_rowrect((float[4]){0,0,w,h},1,r);
         // Compare the actual body label to a reference drawn at the intended scale in this language.
@@ -117,8 +123,12 @@ int dm_overlay_layout(void) { return 0; }
 int dm_overlay_custom(int l, int c, float *x, float *y, float *s) { (void)l; (void)c; (void)x; (void)y; *s=1; return 0; }
 int dm_menu_external_size_available(void) { return 0; }
 int dm_menu_audio_available(void) { return 0; }
+int dm_menu_mode_available(void) { return 1; }
+int dm_menu_rate_available(void) { return 0; }
 static int menu_btn_available = 1;
 int dm_menu_btn_available(void) { return menu_btn_available; }
+int dm_menu_lan_available(void) { return 0; }   // local play off: no Multiplayer tab
+int dm_menu_lan_text(int i, char *o, int c) { (void)i; if (c > 0) o[0] = 0; return 0; }
 enum { AMOTION_EVENT_ACTION_DOWN, AMOTION_EVENT_ACTION_UP, AMOTION_EVENT_ACTION_MOVE,
        AMOTION_EVENT_ACTION_CANCEL, AMOTION_EVENT_ACTION_POINTER_DOWN, AMOTION_EVENT_ACTION_POINTER_UP };
 #define AMOTION_EVENT_ACTION_MASK 255
@@ -135,6 +145,8 @@ static int actions, last_action = -1;
 static void dm_overlay_redraw(void) {}
 static void dm_haptics_android_tap(void) {}
 static void settings_save(void) {}
+static int dm_lan_kick(int node) { (void)node; return 0; }   // hle_ldn.c: the host's Kick (no players here)
+static void lan_refresh(void) {}
 static int ctl_at(float x,float y,float W,float H) { (void)x;(void)y;(void)W;(void)H;return -1; }
 static void menu_do(int item) { actions++; last_action=item; }
 static void menu_close(void) {}
@@ -225,6 +237,19 @@ int main(void) {
         assert(ov_menu_scroll_slot(1,0,0)==0 && ov_menu_scroll_slot(1,1,0)==0);
         assert(ov_menu_scroll_slot(1,0,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
         assert(ov_menu_scroll_slot(1,1,OVM_ROWS-1)==OVM_VIEW_ROWS-1);
+        if (p[0] > 0) {   // the bottom row's split, on a screen where the panel's x offset is not 0 (the #463 case): Exit game on the left half, Resume on the right
+            atomic_store(&g_menu_tab,0); atomic_store(&g_menu_scroll,0); g_menu_ptr=-1; actions=0;
+            float rr[4]; ov_menu_scroll_rowrect(p,0,0,OVM_ROWS-1,rr); float ry=rr[1]+rr[3]/2;
+            touch(AMOTION_EVENT_ACTION_DOWN,rr[0]+rr[2]*.25f,ry,W,H); touch(AMOTION_EVENT_ACTION_UP,rr[0]+rr[2]*.25f,ry,W,H);
+            assert(last_action==OVM_EXIT && actions==1);   // the left half is Exit game
+            touch(AMOTION_EVENT_ACTION_DOWN,rr[0]+rr[2]*.75f,ry,W,H); touch(AMOTION_EVENT_ACTION_UP,rr[0]+rr[2]*.75f,ry,W,H);
+            assert(last_action==OVM_RESUME && actions==2);   // the right half is Resume
+            atomic_store(&g_menu_exit_armed,1); menu_key(DM_BTN_DOWN);   // a controller key after arming disarms (up/down/L/R never reach menu_do)
+            assert(atomic_load(&g_menu_exit_armed)==0);
+            atomic_store(&g_menu_exit_armed,1);   // a touch on a tab after arming disarms too
+            ov_menu_rowrect(p,0,r); touch(AMOTION_EVENT_ACTION_DOWN,r[0]+r[2]/2,r[1]+r[3]/2,W,H); touch(AMOTION_EVENT_ACTION_UP,r[0]+r[2]/2,r[1]+r[3]/2,W,H);
+            assert(atomic_load(&g_menu_exit_armed)==0);
+        }
     }
     return 0;
 }

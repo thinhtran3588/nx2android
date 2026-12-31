@@ -39,10 +39,10 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 
 ## Tested devices
 
-| Device                                                                  | GPU        | Vulkan driver | Game version    | nx2android             | Result         |
-| ----------------------------------------------------------------------- | ---------- | ------------- | --------------- | ---------------------- | -------------- |
-| Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) | Adreno 830 | not recorded  | 2.2.0 (v655360) | `v0.1.0`               | wip            |
-| AYN Odin 2 Portal (Snapdragon 8 Gen 2, Adreno 740, Android 13)          | Adreno 740 | Turnip 26.0.0 | 2.2.1 (v720896) | `v0.5.0` + this change | wip, 40-60 fps |
+| Device | GPU | Vulkan driver | Game version | nx2android | Result |
+|---|---|---|---|---|---|
+| Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) | Adreno 830 | not recorded | 2.2.0 (v655360) | `v0.1.0` | wip |
+| AYN Odin 2 Portal (Snapdragon 8 Gen 2, Adreno 740, Android 13) | Adreno 740 | Turnip 26.0.0 | 2.2.1 (v720896) | `v0.5.0` + this change | wip, 40-60 fps |
 
 ## Options
 

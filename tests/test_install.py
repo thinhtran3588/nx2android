@@ -148,6 +148,19 @@ class RomfsAt(unittest.TestCase):
         self.assertIsNone(install.device_romfs('DM_LANG=en-US\nDM_ROMFS=/sdcard/copy\n'))
         self.assertEqual(install.device_romfs(install.env_with_romfs(env, '/sdcard/b')), '/sdcard/b')   # the last one, as the app applies them
 
+    def test_card_env(self):   # --romfs-at sd's card folder turns the read-only lookup switches on, after DM_ROMFS (still read back); a value the pack sets is kept
+        card = '/storage/1234-ABCD/Android/data/org.nx2a.test/files/RomFS'
+        env = install.env_with_romfs('DM_LANG=en-US\n', card, card=True)
+        self.assertTrue(env.endswith('\nDM_FS_RO_DIRFD=1\nDM_FS_RO_DIRCOUNT_ONCE=1\n'))
+        self.assertEqual(install.device_romfs(env), card)
+        self.assertNotIn('DM_FS_RO_', install.env_with_romfs('DM_LANG=en-US\n', DUMP))   # another folder: as the pack has it
+        env = install.env_with_romfs('DM_FS_RO_DIRFD=0\n# DM_FS_RO_DIRCOUNT_ONCE=0\n', card, card=True)   # the profile's 0 stays; a comment is no value
+        self.assertEqual(env.count('DM_FS_RO_DIRFD='), 1); self.assertTrue(env.endswith('\nDM_FS_RO_DIRCOUNT_ONCE=1\n'))
+        self.assertTrue(install.env_with_romfs('DM_FS_RO_DIRFD=1\nDM_FS_RO_DIRCOUNT_ONCE=1\n', card, card=True).endswith(f'DM_ROMFS={card}\n'))   # nothing to add
+        lst = f'{FILES}/{datapack.ROMFS_LIST}'   # the RomFS list goes with them, and only with them
+        self.assertTrue(install.env_with_romfs('DM_LANG=en-US\n', card, card=True, romfs_list=lst).endswith(f'\nDM_FS_RO_DIRCOUNT_ONCE=1\nDM_ROMFS_LIST={lst}\n'))
+        self.assertNotIn('DM_ROMFS_LIST', install.env_with_romfs('DM_LANG=en-US\n', DUMP, romfs_list=lst))
+
     def test_mismatch(self):   # the first differences of each kind, with sizes; nothing for the same listing
         self.assertEqual(install.romfs_mismatch(DUMP, ROM, dict(ROM)), '')
         msg = install.romfs_mismatch(DUMP, ROM, {'Data/a.bin': 21, 'c.bin': 5, 'x.bin': 1, 'y.bin': 1}, n=1)
@@ -200,10 +213,24 @@ class RomfsAt(unittest.TestCase):
         self.assertEqual(dev.remote_sizes(sd), ROM); self.assertEqual(install.device_romfs(dev.text[f'{FILES}/env.txt']), sd)
         again = self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'))   # a plain reinstall keeps the folder on the card
         self.assertEqual(again.remote_sizes(sd), ROM); self.assertEqual(install.device_romfs(again.text[f'{FILES}/env.txt']), sd)
+        for d in (dev, again): self.assertIn('\nDM_FS_RO_DIRFD=1\nDM_FS_RO_DIRCOUNT_ONCE=1\n', d.text[f'{FILES}/env.txt'])   # the card folder's lookup switches, kept by a plain reinstall
         back = self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'), romfs_at='no-sd')
         self.assertEqual({k[len(FILES) + 7:] for k in back.fs if k.startswith(f'{FILES}/RomFS/')}, set(ROM)); self.assertFalse(back.remote_sizes(sd)); self.assertIsNone(install.device_romfs(back.text[f'{FILES}/env.txt']))
+        self.assertNotIn('DM_FS_RO_', back.text[f'{FILES}/env.txt'])   # back in internal storage: the pack's env.txt, without them
         env = {f'{FILES}/env.txt': install.env_with_romfs('DM_LANG=en-US\n', DUMP)}
         with self.assertRaisesRegex(BuildError, 'earlier install'): self.run_on(Device({f'{DUMP}/c.bin': 5}, text=env, access='allow'), romfs_at='no-sd')   # another folder: kept, checked as without --romfs-at
+
+    def test_romfs_list_only_on_the_card(self):   # the pack's romfs.lst and its env.txt row are on the device only with the RomFS in the card folder
+        (self.data / datapack.ROMFS_LIST).write_text('NXRL 1\nD\t\nE\t1\n', encoding='utf-8', newline='\n')
+        lst = f'{FILES}/{datapack.ROMFS_LIST}'; row = f'\nDM_ROMFS_LIST={lst}\n'; has = lambda d: (lst in d.fs, row in d.text[f'{FILES}/env.txt'])
+        self.assertEqual(has(self.run_on(Device(access='allow'))), (False, False))   # internal storage
+        self.assertEqual(has(self.run_on(Device({f'{DUMP}/{r}': n for r, n in ROM.items()}, access='allow'), romfs_at=DUMP)), (False, False))   # a folder the user chose
+        dev = self.run_on(Device(access='allow'), romfs_at='sd'); self.assertEqual(has(dev), (True, True))
+        self.assertEqual(has(self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'))), (True, True))   # a plain reinstall keeps it
+        back = self.run_on(Device(dict(dev.fs), text=dict(dev.text), access='allow'), romfs_at='no-sd')
+        self.assertFalse(has(back)[1]); self.assertNotEqual(back.step('shell', f'cd {FILES} && rm -f {datapack.ROMFS_LIST}'), -1)   # back in internal storage: removed
+        (self.data / datapack.ROMFS_LIST).unlink()   # a pack without a list (android.tsv romfs_list no)
+        self.assertNotIn('DM_ROMFS_LIST', self.run_on(Device(access='allow'), romfs_at='sd').text[f'{FILES}/env.txt'])
 
     def test_card_folder(self):   # only the app's own folder on a portable volume, normalised; not internal storage's, another app's, or a folder a user chose
         sd = '/storage/ABCD-1234/Android/data/org.nx2a.test/files/RomFS'
@@ -315,11 +342,21 @@ class RomfsAt(unittest.TestCase):
         with zipfile.ZipFile(self.t / 'a.apk') as z: els = axml_elements(z.read('AndroidManifest.xml'))
         perms = {a['name']: a.get('maxSdkVersion') for tag, a in els if tag == 'uses-permission'}
         self.assertEqual(perms, {'android.permission.VIBRATE': None, install.ACCESS: None, 'android.permission.READ_EXTERNAL_STORAGE': 29,
-                                 # local play over the LAN (DM_LAN): sockets, the Wi-Fi address, the multicast lock
+                                 # local play over the LAN (DM_LAN): sockets, the Wi-Fi address, the multicast lock, the Wi-Fi lock
                                  'android.permission.INTERNET': None, 'android.permission.ACCESS_NETWORK_STATE': None,
                                  'android.permission.ACCESS_WIFI_STATE': None, 'android.permission.CHANGE_WIFI_MULTICAST_STATE': None})
         app = next(a for tag, a in els if tag == 'application')
         self.assertIs(app['requestLegacyExternalStorage'], True); self.assertIs(app['debuggable'], False)
+
+    def test_apk_wake_lock_only_with_local_play(self):   # WAKE_LOCK (the Wi-Fi lock, lan_android.c) only with --wake-lock, which porter passes for a port with DM_LAN on
+        so = self.t / 'libdmhost.so'; so.write_bytes(b'\x7fELF' + b'\0' * 60)
+        def perms(*extra):
+            apk = self.t / f'w{len(extra)}.apk'
+            subprocess.run([sys.executable, str(REPO / 'nxnative/dm/android/apk/mkapk.py'), str(so), str(apk), str(self.t / 'k.json'), '--lib', 'dmhost', '--release', *extra],
+                           check=True, capture_output=True)
+            with zipfile.ZipFile(apk) as z: return {a['name'] for tag, a in axml_elements(z.read('AndroidManifest.xml')) if tag == 'uses-permission'}
+        self.assertNotIn('android.permission.WAKE_LOCK', perms())
+        self.assertIn('android.permission.WAKE_LOCK', perms('--wake-lock'))
 
 
 class Hold(unittest.TestCase):

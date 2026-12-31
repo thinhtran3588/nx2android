@@ -131,12 +131,12 @@ class OodleHost:
         import subprocess, tempfile
         self.err = tempfile.TemporaryFile()
         self.p = subprocess.Popen([str(host), str(modules)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=dict(env or os.environ, DM_OODLE_SERVE='1'))
-        self.n = 0
+        self.n, self.ended = 0, False   # ended: the host is gone (a stream its decoder refuses leaves it answering)
     def __call__(self, comp, n):
         try:
             self.p.stdin.write(struct.pack('<QQ', len(comp), n)); self.p.stdin.write(comp); self.p.stdin.flush()
             got = struct.unpack('<Q', self.p.stdout.read(8))[0]
-        except (BrokenPipeError, struct.error): got = None
+        except (BrokenPipeError, struct.error): got = None; self.ended = True
         if got != n:
             self.err.seek(0)
             raise ValueError(f'the game\'s Oodle in the Mac host failed on a {len(comp)} → {n} byte stream; ---- host output ----\n' + self.err.read().decode(errors='replace')[-3000:])
@@ -301,7 +301,10 @@ class Pak:
         off = r.take('<I' if v >> 31 & 1 else '<Q'); raw = r.take('<I' if v >> 30 & 1 else '<Q')
         size = r.take('<I' if v >> 29 & 1 else '<Q') if meth else raw
         cur, blocks = 53 + (4 + 16 * nblk if meth else 0), []
-        if nblk == 1 and not bsz: bsz = raw   # FINAL FANTASY RESONANCE's pak (UE 5.6) stores block size 0 for a file of one block
+        # A file of one block: the block holds the whole file, whatever the size field says. The engine sets such a block's size to the file's, which the field (size >> 11) cannot hold:
+        # FINAL FANTASY RESONANCE's pak (UE 5.6) stores 0, and Grand Theft Auto: Vice City – The Definitive Edition's rounds down (2,244 bytes: 2,048, where the entry in front of the data
+        # says 2,244; 28,743 of its 52,471 Oodle files), so the game's Oodle was asked for too few bytes and failed
+        if nblk == 1: bsz = raw
         if nblk == 1 and not enc: blocks = [(cur, size)]
         else:
             for _ in range(nblk): s = r.take('<I'); blocks.append((cur, s)); cur += (s + 15) & ~15 if enc else s
@@ -413,6 +416,9 @@ class Toc:
     def of_type(self, t):
         """Indices of the chunks of one EIoChunkType (Unreal Engine 5 numbering: TOC version 4 and later)"""
         return [i for i, c in enumerate(self.ids) if c[11] == t] if self.version >= 4 else []
+    def of_type_any(self, t):
+        """Indices of the chunks of one type, whatever the TOC version (Unreal 4.26's numbering differs: IO_EXPORT_BUNDLE)"""
+        return [i for i, c in enumerate(self.ids) if c[11] == t]
     def ucas(self, part):
         if part not in self.files: self.files[part] = open(self.path[:-5] + ('.ucas' if not part else f'_s{part}.ucas'), 'rb')
         return self.files[part]
@@ -513,10 +519,25 @@ def _inline_candidate(path):
     except (OSError, ValueError, struct.error): return False
     if ver != 11 or enc: return False
     # IoStore beside it (FINAL FANTASY RESONANCE: FFRS-Switch.pak holds configs only, the shaders are in FFRS-Switch.utoc / .ucas): the decode step's
-    if any(f.lower().endswith(('.utoc', '.ucas')) for f in os.listdir(os.path.dirname(path) or '.')): return False
+    # (Unreal 4.26's IoStore, TOC version 2 or 3, has no shader library chunk type: Ender Lilies keeps its material shaders inline in the ExportBundleData chunks of its .utoc,
+    # read by shader_split.ue_legacy_jobs through io_inline_tocs, so a pak beside such TOCs only is still inline)
+    if any(f.lower().endswith(('.utoc', '.ucas')) for f in os.listdir(os.path.dirname(path) or '.')) and not io_inline_tocs(os.path.dirname(path) or '.'): return False
     try: pk = Pak(path)
     except (OSError, ValueError, struct.error): return False
     with pk.f: return not any(n.endswith('.ushaderbytecode') for n in pk.files)
+
+IO_EXPORT_BUNDLE = 2   # EIoChunkType::ExportBundleData of TOC version 2 and 3 (Unreal 4.26): the cooked packages
+def io_inline_tocs(folder):
+    """The IoStore .utoc files of this folder when all of them are Unreal 4.26 ones (TOC version below 4: the shaders are inline in the export bundles and the global shaders in the
+    pak's GlobalShaderCache-*.bin) and none is encrypted; [] when there is none or any other TOC (it keeps the decode step)"""
+    tocs = sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith('.utoc'))
+    if not tocs: return []
+    try:
+        for t in tocs:
+            with open(t, 'rb') as f: h = f.read(96)
+            if h[:16] != TOC_MAGIC or h[16] >= 4 or h[80] >> 1 & 1 or not os.path.isfile(t[:-5] + '.ucas'): return []
+    except OSError: return []
+    return tocs
 
 _INLINE = {}
 def inline_set(pak_paths):

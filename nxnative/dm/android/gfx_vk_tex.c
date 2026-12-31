@@ -107,9 +107,10 @@ const vkfmt_t *vk_fmt(int f) {
             o->vk = (VkFormat)(e.vk == (uint16_t)VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR ? VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR : e.vk);
             // RGBA4 (0x39): its VkFormat (1000340001) does not fit the table's 16 bits either, and the truncated 64033 is no format at all. Star Ocean First Departure R
             // rasterizes all its UI text on the CPU into a 1024x512 RGBA4 linear render target: the image made in the invalid format sampled as flat half-transparent black,
-            // so every string was a dark box. The profile's DM_VK_FMT_4444=1 restores the full value where the device samples it (Vulkan 1.3 or VK_EXT_4444_formats)
+            // so every string was a dark box; Ys VIII draws its menu text the same way (a 1024x64 linear texture per string) and showed empty windows. The full value is taken where the
+            // device samples it (Vulkan 1.3 or VK_EXT_4444_formats); DM_VK_FMT_4444=0 keeps the truncated one, to compare
             if (f == 0x39) {
-                static int fix = -1; if (fix < 0) { const char *x = getenv("DM_VK_FMT_4444"); fix = x && atoi(x) != 0; }
+                static int fix = -1; if (fix < 0) { const char *x = getenv("DM_VK_FMT_4444"); fix = !(x && *x && !atoi(x)); }
                 VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_A4B4G4R4_UNORM_PACK16, &fp);
                 if (fix && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) o->vk = VK_FORMAT_A4B4G4R4_UNORM_PACK16;
                 else if (fix) VKLOG("[RED] texture format 0x39 (RGBA4): the device cannot sample VK_FORMAT_A4B4G4R4_UNORM_PACK16 (optimal features %#x)", (unsigned)fp.optimalTilingFeatures);
@@ -172,6 +173,25 @@ static NVNformat texture_backing_format(NVNformat format) {
 typedef struct { uint64_t pool; int64_t off; nvn_texdesc d; uint8_t family; } akey;
 static nvn_hmap g_by_key = {.klen = sizeof(akey)};     // akey → vkimg_t*
 static nvn_hmap g_by_serial = {.klen = sizeof(uint64_t)};  // serial → vkimg_t* (images with no storage key: no pool memory)
+// The images of g_by_key by pool, each with its range, so that a new image finds the ones over its memory (evict_overlaps, alias_link) and a pool that goes finds its own
+// (vk_tex_drop_pool) without a walk over every image there is. GTA: Vice City - The Definitive Edition keeps about 9,000 images and makes dozens in one frame as it streams
+// the city: the two walks, each reading every image's struct, were 89% of the texture time (912 of 1,027 ms, simpleperf on an AYN Odin3) of its replays of 40-117 ms.
+// All under g_img_mu
+typedef struct { int64_t off, end; vkimg_t *im; } imgspan;
+typedef struct { imgspan *v; akey *k; uint32_t n, cap; } imgpool;   // k: the images' keys in g_by_key
+static nvn_hmap g_pool_imgs = {.klen = sizeof(uint64_t)};   // pool → imgpool*; a pool's entry goes with its last image
+static void imgpool_add(vkimg_t *im, const akey *k) {
+    imgpool *p = nvn_hm_get(&g_pool_imgs, &im->pool);
+    if (!p) { if (!(p = calloc(1, sizeof *p))) abort(); nvn_hm_put(&g_pool_imgs, &im->pool, p); }
+    if (p->n == p->cap) { p->cap = p->cap ? 2 * p->cap : 8; p->v = realloc(p->v, p->cap * sizeof *p->v); p->k = realloc(p->k, p->cap * sizeof *p->k); if (!p->v || !p->k) abort(); }
+    p->v[p->n] = (imgspan){im->off, im->off + im->size, im}; memcpy(&p->k[p->n], k, sizeof *k); im->pix = ++p->n;   // (memcpy: the key's padding is compared too)
+}
+static void imgpool_del(vkimg_t *im) {   // the last one takes its place
+    imgpool *p = im->pix ? nvn_hm_get(&g_pool_imgs, &im->pool) : NULL; if (!p) return;
+    uint32_t i = im->pix - 1, l = --p->n; im->pix = 0;
+    if (i != l) { p->v[i] = p->v[l]; memcpy(&p->k[i], &p->k[l], sizeof(akey)); p->v[i].im->pix = i + 1; }
+    if (!l) { nvn_hm_del(&g_pool_imgs, &im->pool); free(p->v); free(p->k); free(p); }
+}
 static pthread_mutex_t g_img_mu = PTHREAD_MUTEX_INITIALIZER;
 // Each owning key remains unique. Exact descriptions win, including packaged/plain
 // peers. A family admits a metadata peer only after that exact format has joined;
@@ -443,8 +463,9 @@ static void vk_tex_view_drop_all(vkimg_t *im);
 // image's last rendering is logged ([alias] stale read), to find what a game reinterprets
 static uint64_t g_wseq;
 static void alias_link(vkimg_t *im) {
-    for (uint32_t i = 0; i < g_by_key.cap; i++) {
-        vkimg_t *o = g_by_key.vals[i]; if (!o || o == im || o->pool != im->pool || o->off >= im->off + im->size || im->off >= o->off + o->size) continue;
+    const imgpool *p = nvn_hm_get(&g_pool_imgs, &im->pool);
+    for (uint32_t i = 0; p && i < p->n; i++) {
+        vkimg_t *o = p->v[i].im; if (o == im || p->v[i].off >= im->off + im->size || im->off >= p->v[i].end) continue;
         if (im->novl < 8 && o->novl < 8) { im->ovl[im->novl++] = o; o->ovl[o->novl++] = im; }
     }
 }
@@ -472,11 +493,12 @@ static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw;
     vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
 static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
     akey ks[64]; int n = 0;
-    for (uint32_t i = 0; i < g_by_key.cap && n < 64; i++) {
-        vkimg_t *o = g_by_key.vals[i]; if (!o || o->pool != pool || o->off >= off + size || off >= o->off + o->size || g_tex_frame - o->used < EVICT_KEEP) continue;
-        memcpy(&ks[n++], g_by_key.keys + (size_t)i * g_by_key.klen, sizeof(akey));
+    const imgpool *p = nvn_hm_get(&g_pool_imgs, &pool);
+    for (uint32_t i = 0; p && i < p->n && n < 64; i++) {
+        if (p->v[i].off >= off + size || off >= p->v[i].end || g_tex_frame - p->v[i].im->used < EVICT_KEEP) continue;
+        memcpy(&ks[n++], &p->k[i], sizeof(akey));
     }
-    for (int j = 0; j < n; j++) { vkimg_t *o = nvn_hm_get(&g_by_key, &ks[j]); if (!o) continue; nvn_hm_del(&g_by_key, &ks[j]); img_drop(o); g_img_evicted++; }
+    for (int j = 0; j < n; j++) { vkimg_t *o = nvn_hm_del(&g_by_key, &ks[j]); if (!o) continue; imgpool_del(o); img_drop(o); g_img_evicted++; }
 }
 static vkimg_t *vk_tex_(const tex_t *t);
 vkimg_t *vk_tex(const tex_t *t) { extern int g_prof_on; extern uint64_t g_prof_ns[8]; struct timespec a, b; if (g_prof_on) clock_gettime(CLOCK_MONOTONIC, &a);
@@ -490,8 +512,12 @@ static vkimg_t *vk_tex_(const tex_t *t) {
     // flags that do not change the storage's layout are not part of the key: on the Switch two textures over the same memory that differ only in them see the
     // same texels. Xenoblade Chronicles 3 renders its shadow maps and depth-stencil buffer through textures with COMPRESSIBLE and samples them through others with
     // IMAGE added; as separate images those were never written, the shadows were total and the stencil's material tags 0, and its lit scene black. IMAGE stays
-    // in the key for colour formats (it gives the image storage usage), not for depth and stencil, which cannot be storage images
-    k.d.flags &= NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT | (f->depth || f->stencil ? 0 : NVN_TEXTURE_FLAGS_IMAGE);
+    // in the key for colour formats (it gives the image storage usage), not for depth and stencil, which cannot be storage images — except with
+    // DM_VK_STORAGE_USAGE, whose img_new already gives every uncompressed colour image storage usage whatever its IMAGE flag says: then IMAGE no longer makes a
+    // difference, and a texture rendered into without it and a sampled texture over the same memory with it must share their image (Disgaea 7: the 1920x1080
+    // B10G11R11 scene target, flags 0x28, and its sampled texture, flags 0x2c; separate images left the sampled one never written and the scene black under the UI)
+    int colour_storage = storage_usage() && !f->compressed && !f->dec;   // img_new's storage_usage() condition for a colour image
+    k.d.flags &= NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT | (f->depth || f->stencil || colour_storage ? 0 : NVN_TEXTURE_FLAGS_IMAGE);
     int keyed = t->pool != NULL;
     // CPU-write marks affect uploads below, never storage identity. Packaged
     // initialization metadata may close a family but cannot split existing peers.
@@ -502,7 +528,7 @@ static vkimg_t *vk_tex_(const tex_t *t) {
         im = img_new(t, vk_fmt(k.d.format)); if (!im) { pthread_mutex_unlock(&g_img_mu); return NULL; }
         if (k.family) im->family_formats = texture_family_bit(t->d.format);
         im->pool = k.pool; im->off = t->off; im->size = (int64_t)t->L.size; im->flags = t->d.flags; g_img_n++; g_img_bytes += t->L.size;
-        if (keyed) { alias_link(im); nvn_hm_put(&g_by_key, &k, im); } else nvn_hm_put(&g_by_serial, &t->serial, im);
+        if (keyed) { alias_link(im); nvn_hm_put(&g_by_key, &k, im); imgpool_add(im, &k); } else nvn_hm_put(&g_by_serial, &t->serial, im);
     }
     im->used = g_tex_frame;
     pthread_mutex_unlock(&g_img_mu);
@@ -586,18 +612,13 @@ void vk_tex_sweep(void) {
     if ((idle || lru) && (g_tex_frame % 3000 == 0 || lru)) VKLOG("packaged textures: %llu not drawn for %d presents and %llu least recently drawn released their write protection (%llu pages; %llu so far); %d protected runs",
                     (unsigned long long)idle, PKG_IDLE, (unsigned long long)lru, (unsigned long long)(nvn_dirty_released() - before), (unsigned long long)total, runs);
 }
-// The keys are gathered first, 64 a pass, then deleted (a delete rehashes the table): a rescan from the start after each delete went over the whole table once per image,
-// under the lock the replay's texture lookups take, for each of the pools Pokémon Scarlet drops while a capture loads
+// By the pool's own list (imgpool), not the whole table: the replay's texture lookups wait on the lock meanwhile, for each of the pools Pokémon Scarlet drops while a
+// capture loads
 void vk_tex_drop_pool(const void *pool) {   // the pool is finalized: its textures' images go once the GPU is done with them
     pthread_mutex_lock(&g_img_mu);
-    for (int n = 64; n == 64;) {
-        akey ks[64]; n = 0;
-        for (uint32_t i = 0; i < g_by_key.cap && n < 64; i++) {
-            if (!g_by_key.vals[i]) continue;
-            memcpy(&ks[n], g_by_key.keys + (size_t)i * g_by_key.klen, sizeof ks[n]);
-            if (ks[n].pool == (uint64_t)(uintptr_t)pool) n++;
-        }
-        for (int j = 0; j < n; j++) { vkimg_t *im = nvn_hm_get(&g_by_key, &ks[j]); if (!im) continue; nvn_hm_del(&g_by_key, &ks[j]); img_drop(im); }
+    uint64_t key = (uint64_t)(uintptr_t)pool;
+    for (const imgpool *p; (p = nvn_hm_get(&g_pool_imgs, &key));) {   // the last first; the entry goes with the last one left
+        vkimg_t *im = p->v[p->n - 1].im; nvn_hm_del(&g_by_key, &p->k[p->n - 1]); imgpool_del(im); img_drop(im);
     }
     pthread_mutex_unlock(&g_img_mu);
 }
@@ -622,8 +643,23 @@ static int lin_copy(vkimg_t *im, const tex_t *t, const vkfmt_t *f) {   // 1 = th
     if (stride % f->bpb || stride < (size_t)im->w * f->bpb || !vk_buf_at((uint64_t)(uintptr_t)t->mem, (uint64_t)stride * (im->h - 1) + (uint64_t)im->w * f->bpb, &b, &o) || o % f->bpb) return 0;
     // the GPU wrote it (a clear, a copy, a storage write): it holds that until the CPU writes its storage again, which its pages, set read-only, tell
     size_t len = stride * (im->h - 1) + (size_t)im->w * f->bpb;
-    if (im->gpu_w && !im->lin_mem) { nvn_dirty_protect(t->mem, len); im->lin_stamp = nvn_dirty_now(); im->lin_span = nvn_dirty_span(t->mem, len); im->lin_mem = t->mem; im->lin_len = len; return 1; }
-    if (im->gpu_w) { if (!nvn_dirty_since_span(im->lin_span, t->mem, len, im->lin_stamp)) return 1; nvn_dirty_release(im->lin_mem, im->lin_len); im->lin_mem = NULL; im->gpu_w = 0; im->lin_gen = 0; }
+    // Pages are shared: a write beside the texture marks it too, so its own bytes (a hash of them) say whether the CPU wrote it. HARVESTELLA's map multiplies
+    // its land's opacity by a 256x1 RGBA8 ramp, a linear texture of 1 KB inside a page of a small-texture pool that the GPU wrote: a write elsewhere on that page
+    // copied the ramp again from its storage, which held zeros, and the map lost its land while its markers stayed. DM_VK_LIN_HASH=1 (start-up, a profile env row) turns the
+    // hash on; else any write to its pages counts. With it on, each write beside such a texture hashes all of it: nothing for 1 KB, worth measuring for a large one
+    static int by_hash = -1; if (by_hash < 0) { const char *e = getenv("DM_VK_LIN_HASH"); by_hash = e && atoi(e); }
+    if (im->gpu_w && !im->lin_mem) {   // (the stamp and the protection come before the hash: a write racing it is seen at the next lookup)
+        im->lin_stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, len); im->lin_span = nvn_dirty_span(t->mem, len); im->lin_mem = t->mem; im->lin_len = len;
+        im->lin_hash = by_hash ? pkg_hash(t->mem, len) : 0; return 1; }
+    if (im->gpu_w) {
+        if (!nvn_dirty_since_span(im->lin_span, t->mem, len, im->lin_stamp)) return 1;
+        uint64_t s0 = nvn_dirty_now();
+        if (by_hash && im->lin_mem == t->mem && im->lin_len == len) {
+            nvn_dirty_protect(t->mem, len);
+            if (pkg_hash(t->mem, len) == im->lin_hash) { im->lin_stamp = s0;
+                static int nl; if (nl++ < 16) VKLOG("linear texture %ux%u nvn format %#x at %p: its pages were written, its bytes were not and the GPU wrote it: kept", im->w, im->h, t->d.format, (const void *)t->mem);
+                return 1; } }
+        nvn_dirty_release(im->lin_mem, im->lin_len); im->lin_mem = NULL; im->gpu_w = 0; im->lin_gen = 0; }
     VkCommandBuffer cb = vk_upload_cmd();
     if (im->lin_gen == g_up_gen) return 1;
     im->lin_gen = g_up_gen;

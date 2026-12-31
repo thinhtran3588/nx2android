@@ -2,11 +2,11 @@
 
 Games with no official Android version, from the games nxnative tested on Mac or iPhone (2026-10-29) and our own ports. A checked game has an `android.tsv` here; which ones play and how well: the README's [Games](../README.md#games).
 
-Left out because they have an official Android release: Unpacking (ported here anyway), Balatro, Raging Loop, Baba Is You, BALL x PIT, Blasphemous, FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition, Ghost Trick: Phantom Detective, Sea of Stars, Stardew Valley, and Absolum (Android on 2026-11-05), and Layton's Mystery Journey DX+ (ported here anyway).
+Left out because they have an official Android release: Unpacking (ported here anyway), Balatro, Raging Loop, Baba Is You, BALL x PIT, Blasphemous, FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition, Ghost Trick: Phantom Detective, Sea of Stars, Stardew Valley, Absolum (Android on 2026-11-05), Layton's Mystery Journey DX+ (ported here anyway), and FINAL FANTASY VI (ported here anyway).
 
 "Profile here": `nxnative/dm/games/<title ID>/` has the game's profile from nxnative. "Upstream profile": only seedds/nxnative has one, to read as a reference or starter, not to pull. "60 fps with X" is upstream's note: they run that update at 60 fps (30 on the Switch).
 
-**167 / 208 ported**
+**189 / 229 ported**
 
 - [x] 13 Sentinels: Aegis Rim (Asia) · `01008D7016438000`
 - [x] 13 Sentinels: Aegis Rim · `01003FC01670C000`
@@ -19,8 +19,14 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Apollo Justice: Ace Attorney Trilogy · `010020D01B890000`
 - [x] ASTRAL CHAIN · `01007300020FA000` · profile here · 30 fps (the game's own) with 1.0.1
 - [x] ASTRONEER · `0100E63013E60000`
+- [x] Atelier Escha & Logy: Alchemists of the Dusk Sky DX · `0100E5600EE8E000`
+- [x] Atelier Resleriana: The Red Alchemist & the White Guardian · `01000F9020CD4000`
 - [x] Atelier Ryza: Ever Darkness & the Secret Hideout DX · `0100199023B2E000`
 - [x] Atelier Ryza 2: Lost Legends & the Secret Fairy DX · `01004D5023B32000` · playable
+- [x] Atelier Ryza 3: Alchemist of the End & the Secret Key DX · `0100A4C023B34000` · playable
+- [x] Atelier Sophie: The Alchemist of the Mysterious Book DX · `0100D8701421C000`
+- [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `0100544020572000`
+- [x] Atelier Yumia: The Alchemist of Memories & the Envisioned Land · `010054A020574000`
 - [ ] Bastion · `010038600B27E000` · upstream profile · iPhone only
 - [ ] Batman: Arkham Knight · `0100ACD0163D0000` · upstream profile
 - [ ] Bayonetta 2 · `01007960049A0000` · upstream profile
@@ -43,16 +49,19 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [ ] Digimon Story Cyber Sleuth: Complete Edition · `010014E00DB56000` · profile here
 - [x] Disco Elysium - The Final Cut · `01006C5015E84000`
 - [x] Divinity: Original Sin 2 - Definitive Edition · `010027400CDC6000`
+- [x] Dōkyūsei: Bangin' Summer - Home Edition · `01008DB0202DA000`
 - [x] Donkey Kong Country Returns HD · `01009D901BC56000`
 - [ ] Donkey Kong Country: Tropical Freeze · `0100C1F0051B6000` · upstream profile
 - [x] DRAGON QUEST I & II HD-2D Remake · `0100D7C01F254000`
 - [ ] DRAGON QUEST VII Reimagined · `0100A9D01C446000` · profile here
 - [x] DRAGON QUEST XI S: Echoes of an Elusive Age – Definitive Edition · `01006C300E9F0000` · profile here · 60 fps with 1.0.4
 - [x] Dying Light: Platinum Edition · `01008C8012920000`
+- [x] ENDER LILIES: Quietus of the Knights · `0100CCF012E9A000` · update 1.1.5c; Unreal Engine 4.26 IoStore shaders; experimental (only the first hour was played)
 - [x] Fate/Samurai Remnant · `01003AE01AA76000` · experimental
 - [x] FINAL FANTASY RESONANCE (Asian release) · `0100B8A026F14000` · needs a Turnip driver
 - [x] FINAL FANTASY RESONANCE · `0100606026F12000`
 - [x] FINAL FANTASY TACTICS - The Ivalice Chronicles · `010038B015560000` · profile here
+- [x] FINAL FANTASY VI · `0100AA001415E000`
 - [ ] FINAL FANTASY X/X-2 HD Remaster · `0100BC300CB48000` · upstream profile
 - [x] Fire Emblem Engage · `0100A6301214E000`
 - [x] Fire Emblem: Three Houses · `010055D009F78000` · 60 fps with 1.2.0
@@ -63,11 +72,14 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] FM24 Touch · `01008B101B87A000`
 - [x] Football Manager 26 Touch · `0100D4A023450000`
 - [x] Freddy Fazbear's Pizzeria Simulator · `01009C000E442000`
+- [x] Grand Theft Auto: Vice City – The Definitive Edition · `0100182014022000`
 - [x] Graveyard Keeper · `0100B6800B5C8000`
 - [x] Graveyard Keeper 2 · `0100005027A18000`
 - [x] Hades II · `0100A00019DE0000`
 - [ ] Hades · `0100535012974000` · profile here · iPhone only, through Netflix
+- [x] HARVESTELLA · `0100521017B2A000`
 - [x] Hatsune Miku Logic Paint S · `0100B4101459A000`
+- [x] Hatsune Miku: Project DIVA Mega Mix · `01001CC00FA1A000`
 - [x] Hollow Knight: Silksong · `010013C00E930000`
 - [ ] Hyrule Warriors: Age of Calamity · `01002B00111A2000` · profile here · 60 fps with 1.3.0
 - [x] Kemono Friends Picross · `01004B100BDA2000`
@@ -76,10 +88,13 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Kirby and the Forgotten Land · `01004D300C5AE000`
 - [x] Kirby's Return to Dream Land Deluxe · `01006B601380E000` · needs the console's firmware for its fonts
 - [x] Kubits Gallery · `0100D5701E874000`
+- [x] LEGO® Harry Potter™ Collection · `010052A00B5D2000`
 - [x] Library of Ruina · `0100E7A019246000`
 - [x] Logic Pic · `0100ADE018E72000`
 - [x] Lonely Mountains: Downhill · `0100A0C00E0DE000` · Retroid Pocket 6 / PurpleVK; brief visual glitches
 - [x] Luigi's Mansion 3 · `0100DCA0064A6000` · profile here · 60 fps with 1.4.0
+- [x] LUNAR 2: Eternal Blue Complete (Remastered Collection) · `0100DCD01E9EE002`
+- [x] LUNAR: Silver Star Story Complete (Remastered Collection) · `0100DCD01E9EE001`
 - [x] Magical Girl Witch Trials · `01006C5027060000`
 - [ ] Mario + Rabbids Kingdom Battle · `010067300059A000` · upstream profile
 - [ ] Mario + Rabbids Sparks of Hope · `0100317013770000` · upstream profile
@@ -113,7 +128,8 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Paper Mario: The Thousand-Year Door · `0100ECD018EBE000`
 - [ ] Patrick's Parabox · `0100E44016C22000` · profile here
 - [ ] Persona 4 Golden · `010062B01525C000` · upstream profile
-- [ ] Persona 5 Royal · `01005CA01580E000` · upstream profile
+- [x] Persona 5 Royal · `01005CA01580E000` · upstream profile
+- [x] Phoenix Wright: Ace Attorney Trilogy · `0100CB000A142000`
 - [x] Pic-a-Pix Deluxe · `01005F900416E000`
 - [x] Pic-a-Pix Pieces · `010065500C980000`
 - [x] Picross Juufuutei Raden's Guide for Pixel Museum · `01003D2020ABA000`
@@ -126,7 +142,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Picross S Genesis & Master System Edition · `010089701567A000`
 - [x] Picross S Namco Legendary Edition · `010015101DEF8000`
 - [x] Picross S SNK Classics & NEOGEO Edition · `0100122023706000`
-- [x] Picross S+ · `0100D7B01AE58000` · update 1.0.1; RP6 / PurpleVK only; Pixel rendering issues
+- [x] Picross S+ · `0100D7B01AE58000` · update 1.0.1; RP6 (PurpleVK) and Odin 3 (Turnip); Pixel rendering issues
 - [x] Picross S2 · `0100C9600A88E000`
 - [x] Picross S3 · `010079200D330000`
 - [x] Picross S4 · `0100C250115DC000`
@@ -168,6 +184,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Romancing SaGa 2: Revenge of the Seven · `010045301B86C000` · experimental · 30 fps
 - [x] Rune Factory 3 Special · `0100E000191B4000` · playable · 60 fps, about 51% GPU on the Adreno 740
 - [x] Rune Factory 5 · `01002F7013224000` · playable · 30 fps, as on the Switch
+- [x] Sakuna: Of Rice and Ruin · `0100B1400E8FE000` · 60 fps in dungeons and combat, 30 elsewhere (the game's own)
 - [ ] SHIN MEGAMI TENSEI V: Vengeance · `010069C01AB82000` · upstream profile · 60 fps with 1.0.3
 - [x] Silver Pines · `0100D5B026844000` · update 1.0.2; POCO X3 Pro / Turnip (community test); drops to about 15 fps in places
 - [x] South Park™: The Stick Of Truth™ · `010043600B6A6000` · needs a Vulkan 1.3 driver or imageless framebuffers with render pass 2 (Turnip packed on the Adreno 640)
@@ -186,6 +203,7 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Super Smash Bros. Ultimate · `01006A800016E000` · profile here · offline
 - [ ] Taiko Risshiden V DX · `0100346017304000` · profile here · Japanese · played by touch
 - [x] Tales of Berseria Remastered · `01003FD01F22E000`
+- [x] Tales of Berseria Remastered (Western release) · `0100C2801F22C000`
 - [x] Tales of Eternia Remastered · `010006E0230AC000`
 - [x] Terminator 2D: NO FATE · `0100B51020B68000`
 - [x] The Binding of Isaac: Afterbirth+ · `010021C000B6A000`
@@ -206,13 +224,16 @@ Left out because they have an official Android release: Unpacking (ported here a
 - [x] Unicorn Overlord (Asia) · `010054B01AD92000`
 - [x] Unicorn Overlord · `010069401ADB8000` · boots; saving and a full battle not tested yet
 - [x] Untitled Goose Game · `010082400BCC6000`
+- [x] Urban Jungle · `0100304027592000`
 - [x] Village in the Shade · `0100254027E50000`
 - [x] Viractal: Will You Trust Your Party? · `0100FD501F95A000`
 - [x] Voxelgram · `0100082010A4E000`
 - [x] Webbed · `0100842014E72000`
+- [x] Wife Quest · `010082D014B98000`
 - [ ] Xenoblade Chronicles 2 · `0100E95004038000` · upstream profile
 - [x] Xenoblade Chronicles 3 · `010074F013262000` · work in progress: some effects and models don't draw yet
 - [x] Xenoblade Chronicles X: Definitive Edition · `0100453019AA8000`
 - [x] Xenoblade Chronicles: Definitive Edition · `0100FF500E34A000` · 30 fps; boots rarely crash (1 in ~35), tested to Colony 9 with the pause menu and saving, later maps not tested yet
 - [ ] Yoshi's Crafted World · `01006000040C2000` · upstream profile
+- [x] Ys VIII: Lacrimosa of DANA · `01007F200B0C0000`
 - [x] Yu-Gi-Oh! Legacy of the Duelist : Link Evolution · `010022400BE5A000` · experimental · fixed 30 fps (the game is frame-bound), about 9% GPU on the Adreno 740

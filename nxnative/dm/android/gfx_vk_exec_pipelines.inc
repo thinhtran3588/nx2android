@@ -17,12 +17,18 @@ static void bind_program(const p_bind_program *bp) {
     // prog_key's index is the position in the program's shader array (as the game passed them to SetShaders), not the stage: the stage is the bundle's.
     int vk_shader_stage(uint64_t key);
     uint32_t mask = bp->stages ? (uint32_t)bp->stages & 0x3f : 0x3f;
+    // On Maxwell 3D hardware, VertexB is not disabled when binding a non-NULL program that carries non-vertex graphics stages but no vertex stage
+    // (e.g. nn::gfx without separation passing ALL_GRAPHICS_BITS for a fragment-only program, as in planetarian): keep the previous vertex stage
+    // unless bp->prog is NULL, supplies a vertex stage, has no non-vertex graphics stage (empty/compute-only), or has an unmapped stage.
+    vkshader_t *prev_vs = bp->prog ? S.sh[0] : NULL;
+    int got_vs = 0, got_gfx = 0, missed = 0;
     for (int st = 0; st < 6; st++) if (mask >> st & 1) S.sh[st] = NULL;
     S.prog = bp->prog;
     if (S.prog) for (unsigned i = 0; i < 6; i++) {
         uint8_t k[8]; if (!prog_key(S.prog, i, k)) break;
         uint64_t kk = key64(k); int st = kk ? vk_shader_stage(kk) : -1;
         if (kk && st < 0) {   // the draw or dispatch is skipped. Logged and captured once per shader (no 256-shader cap per run)
+            missed = 1;
             static nvn_hmap seen = {.klen = sizeof(uint64_t)};
             if (!nvn_hm_get(&seen, &kk)) {
                 nvn_hm_put(&seen, &kk, (void *)1);
@@ -33,7 +39,10 @@ static void bind_program(const p_bind_program *bp) {
         }
         if (st < 0 || st > 5 || !(mask >> st & 1)) continue;
         S.sh[st] = vk_shader(kk, st);
+        if (st == 0) got_vs = 1;
+        else if (st < 5) got_gfx = 1;
     }
+    if (bp->prog && (mask & 1) && !got_vs && !missed && got_gfx && prev_vs) S.sh[0] = prev_vs;
     S.prog_ok = S.sh[0] || S.sh[5];   // a vertex-only program draws depth only (prepare_draw)
 }
 typedef struct {
@@ -45,7 +54,7 @@ typedef struct {
     struct { uint32_t src, dst, srca, dsta, eq, eqa; } bl[8];
     uint32_t clip_neg1, alt, fdz, dual, gs_split;   // fdz: fragment depth; dual: dual-source blending; gs_split: separated geometry effects/rasterization
     uint64_t um[3], im[3];   // each stage's sampled bindings given integer views (vk_shader_module)
-    uint32_t atest, aref;    // NVN alpha test (DM_VK_ALPHA_TEST): function NEVER 1 .. GEQUAL 7, 0 off; the reference's float bits
+    uint32_t atest, aref;    // NVN alpha test (DM_VK_ALPHA_TEST): function NEVER 1 .. GEQUAL 7, 0 off; aref: always 0 (the reference is a push constant; it was its float bits)
 } pkey;
 static nvn_hmap g_pipes = {.klen = sizeof(pkey)}; static pthread_mutex_t g_pipe_mu = PTHREAD_MUTEX_INITIALIZER;   // the replay thread and the prewarm threads
 static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshader_t *const stg[3]);
@@ -92,9 +101,13 @@ static void *async_pipe_thread(void *arg) {
     }
     return NULL;
 }
+// DM_VK_SYNC_PIPE_FLAT=1 (live, a profile's): a new pipeline of a pass without a depth attachment is built at once, whatever the age of its targets. Such passes put the
+// picture together (post-processing, the scene copied under the UI), and one draw left out loses the whole picture, not one object: on a clean start Atelier Ryza 3
+// showed its UI smeared over a black scene for 0.8 s when the field opened. The scene's own objects (passes with depth) still come from the background threads
 static int async_pipe(const pkey *k) {   // 1: queued (the draw is left out); under nothing (takes g_pipe_mu)
     if (!g_async_pipe || k->raster_discard || (S.sh[0] && S.sh[0]->xfb) || (S.sh[2] && S.sh[2]->xfb)) return 0;
     for (int i = 0; i < S.ncol && i < 8; i++) if (S.rt_has_col[i] && (S.rt_col[i].d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return 0;   // (the CPU reads it: lin_back)
+    if (g_sync_pipe_flat && !P_att[8].im) return 0;
     int natt = 0, young = 0; for (int i = 0; i < 9; i++) { vkimg_t *a = P_att[i].im; if (!a) continue; natt++; if (a->rt_frames < 3) {
             if (g_sync_pipe_ns && g_sync_pipe_ns_used >= g_sync_pipe_ns && sync_pipe_live(tick())) { young = 1; continue; }   // over the budget
             if (g_prof_on) { static int n; if (n++ < 300) VKLOG("pipeline built here: attachment %d %ux%u nvn format %#x drawn in %llu presents in a row (shaders %016llx %016llx)", i, a->w, a->h, a->nvn_format, (unsigned long long)a->rt_frames, (unsigned long long)k->key[0], (unsigned long long)k->key[1]); }
@@ -190,7 +203,7 @@ static size_t pipe_load(const char *path, pkey **arr, size_t *n, size_t *cap, ui
     if (magic) *magic = fh[0];
     while (ks && fread(buf, ks, 1, f) == 1) {
         pkey k; if (ks == sizeof(pkey)) memcpy(&k, buf, sizeof k); else pipe_upgrade(fh[0], buf, &k);
-        got++;
+        got++; k.aref = 0;   // a record for each reference value, from before it was a push constant: one pipeline now
         if (!k.key[0] || k.nattr > 16 || k.nbind > 17 || k.ncol > 8 || k.samples > 16 || (k.samples & (k.samples - 1))) { (*bad)++; continue; }
         if (nvn_hm_get(&g_rec_seen, &k)) continue;
         nvn_hm_put(&g_rec_seen, &k, (void *)1);
@@ -383,7 +396,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     }
     for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
         VkShaderModule mod = i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
-            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : i == 1 ? k->aref : 0, i == 1 ? colors : 0);
+            vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i], i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)k->atest << 2 : 0, i == 0 ? vi_flip : 0, i == 1 ? colors : 0);
         if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
             // would feed a float input, which Vulkan leaves undefined. Skip the pipeline, as for a format with no fallback
             static atomic_uchar noted_var; if (!atomic_exchange(&noted_var, 1))

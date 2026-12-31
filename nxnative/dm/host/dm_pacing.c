@@ -19,7 +19,11 @@ int dm_pacing_target(const char **src) {
     return t;
 }
 
-int dm_pacing_ceiling(void) { const char *e = getenv("DM_FPS_CEILING"); return e ? atoi(e) : DM_GAME_FPS_CEILING; }
+int dm_pacing_ceiling(void) {
+    const char *c = getenv("DM_FPS_CHOICE"), *t = getenv("DM_FPS_TARGET"), *e = getenv("DM_FPS_CEILING");
+    if (c && c[0] == '1' && t && atoi(t) == 60) return 0;   // the player chose 60 in the pause menu (front_android.c OVM_RATE)
+    return e ? atoi(e) : DM_GAME_FPS_CEILING;
+}
 
 int dm_pacing_hold(const char **src) {
     const char *e = getenv("DM_FPS_HOLD");
@@ -42,6 +46,8 @@ int dm_pacing_adaptive(int *explicit_set) {
 int dm_pacing_pin(void) { const char *e = getenv("DM_FPS_PIN"); int v = e ? atoi(e) : 0; return v == 60 || v == 40 || v == 30 ? v : 0; }
 
 int dm_pacing_up_pct(void) { const char *e = getenv("DM_ADAPT_UP_PCT"); return e && atoi(e) > 0 && atoi(e) < 100 ? atoi(e) : 90; }
+
+int dm_pacing_retry(void) { const char *e = getenv("DM_ADAPT_RETRY"); return e && *e && atoi(e) >= 0 && atoi(e) <= 300 ? atoi(e) : 10; }
 
 int dm_pacing_window_game_rate(void) { const char *e = getenv("DM_VK_WINDOW_GAME_RATE"); return e && atoi(e) != 0; }
 
