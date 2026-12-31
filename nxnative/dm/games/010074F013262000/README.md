@@ -18,6 +18,9 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 |---|---|
 | `DM_NVN_ASYNC=1` | asynchronous replay: submissions and presents run on a replay thread, syncs wait for the job's replay and then its GPU fence |
 | `DM_PIN_REPLAY=prime` | pin the replay thread to fast cores: 0 = no, "prime" = the fastest core, "need" = the fastest core only while the replay is slow, other values = the big cores |
+| `DM_VK_ZEROCOPY_LAZY=1` | which zero-copy pools get their buffer only when the GPU first uses them (vk_pool_of, pool_back: a slab's slot or a kept buffer as at creation; until then the … |
+| `DM_GPU_TURBO=auto` | "auto" or 1: ask the GPU for its high clocks while the game is GPU-bound; "need": only while the game is held below its target; unset or 0 = no |
+| `DM_FPS_PIN=40` | pin the governor at 60, 40 or 30 fps; 0 = no pin |
 
 Read the profile's porting log in the comment header of [`android.tsv`](android.tsv). Back to the [games list](../../../../README.md#games).
 <!-- end of the game facts -->
@@ -32,13 +35,14 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 - 30 fps by default.
 - 60 fps with **60 fps** (`--fps60`): the profile's own memory writes and frame-step patches; cutscenes stay at 30. On the Odin 2 Portal in Handheld mode with Super resolution: 40-60 fps, mostly 60 in the opening battle.
 - The 60 fps port holds the game's render scale at 100% (720p) instead of letting it drop to about 504p.
+- The profile pins the frame rate at **40 fps** (`DM_FPS_PIN=40`, a third of the 120 Hz panel): on the Odin 2 Portal the rate otherwise swung between 60, 40 and 30 every few seconds. Pinned: frame p50 25.0 ms, p95 26.1 ms, no late frames. `DM_FPS_PIN=0` in the data pack's `env.txt` lets it adapt again (60 where it fits).
 
 ## Tested devices
 
-| Device | GPU | Vulkan driver | Game version | nx2android | Result |
-|---|---|---|---|---|---|
-| Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) | Adreno 830 | not recorded | 2.2.0 (v655360) | `v0.1.0` | wip |
-| AYN Odin 2 Portal (Snapdragon 8 Gen 2, Adreno 740, Android 13) | Adreno 740 | Turnip 26.0.0 | 2.2.1 (v720896) | `v0.5.0` + this change | wip, 40-60 fps |
+| Device                                                                  | GPU        | Vulkan driver | Game version    | nx2android             | Result         |
+| ----------------------------------------------------------------------- | ---------- | ------------- | --------------- | ---------------------- | -------------- |
+| Lenovo Legion Y700 TB322FC (Snapdragon 8 Elite, Adreno 830, Android 16) | Adreno 830 | not recorded  | 2.2.0 (v655360) | `v0.1.0`               | wip            |
+| AYN Odin 2 Portal (Snapdragon 8 Gen 2, Adreno 740, Android 13)          | Adreno 740 | Turnip 26.0.0 | 2.2.1 (v720896) | `v0.5.0` + this change | wip, 40-60 fps |
 
 ## Options
 
@@ -49,3 +53,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - **work in progress**: some effects and models don't draw yet.
+- **Low memory on 8 GB devices**: the game quit without a message after 20-75 minutes on the Odin 2 Portal (8 GB): Android's low-memory killer, at 5.6-6.2 GB. The profile now gives the large GPU pools their memory only when the GPU first uses them (`DM_VK_ZEROCOPY_LAZY=1`, about 0.5 GB less). Close other apps before playing.
