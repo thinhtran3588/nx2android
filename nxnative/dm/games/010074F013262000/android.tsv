@@ -20,8 +20,9 @@
 # (about 11 ms a frame), not the GPU.
 # Stability on the Odin 2 Portal (2026-12-31, 8 GB, 7.0 GB to apps): every crash in 10 days of play was Android's low-memory killer (exit-info reason 3 LOW_MEMORY,
 # 6 of them in the foreground, PSS 5.6-6.2 GB, one after 75 minutes), not a fault. dumpsys meminfo at 3.5 minutes: EGL mtrack (the zero-copy pools' hardware buffers)
-# 1.92 GB, GL mtrack 1.08 -> 1.19 GB in 2 minutes, PSS 5.2-5.3 GB, 730-800 MB available on the device. With DM_VK_ZEROCOPY_LAZY=1 (its 256-412 MB pools get their
-# buffer at the GPU's first use): EGL mtrack 1.40 GB, PSS 4.94 GB, 920 MB available, no [RED] draw lines. The governor swung 60 -> 40 -> 30 -> 40 every few seconds
+# 1.92 GB, GL mtrack 1.08 -> 1.19 GB in 2 minutes, PSS 5.2-5.3 GB, 730-800 MB available on the device. DM_VK_ZEROCOPY_LAZY=1 is not set: it saved ~0.5 GB only
+# until every lazy pool was first used (all of them by 241 s), and the scene changes that drop and make the pools again (~90 pools, 394 MB) then gave each its buffer
+# at first use (45-112 ms) and a GPU wait of 400-620 ms right after (cutscene stutter; 2027-01-01). The governor swung 60 -> 40 -> 30 -> 40 every few seconds
 # on frames of 14 ms GPU and ~11 ms replay (the game's own CPU frame is the rest); pinned at 40 (120 Hz panel): frame p50 25.0 / p95 26.1 ms, 0 of 64 late.
 status	wip
 tested	v720896 AYN Odin 2 Portal (Snapdragon 8 Gen 2, Adreno 740, Android 13)
@@ -29,7 +30,6 @@ package	org.nx2a.xc3
 orientation	landscape
 env	DM_NVN_ASYNC=1
 env	DM_PIN_REPLAY=prime
-env	DM_VK_ZEROCOPY_LAZY=1
 env	DM_GPU_TURBO=auto
 env	DM_FPS_PIN=40
 vulkan_driver	turnip

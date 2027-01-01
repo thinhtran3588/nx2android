@@ -18,7 +18,6 @@ The profile sets these for you (`android.tsv`); a player changes the pause menu 
 |---|---|
 | `DM_NVN_ASYNC=1` | asynchronous replay: submissions and presents run on a replay thread, syncs wait for the job's replay and then its GPU fence |
 | `DM_PIN_REPLAY=prime` | pin the replay thread to fast cores: 0 = no, "prime" = the fastest core, "need" = the fastest core only while the replay is slow, other values = the big cores |
-| `DM_VK_ZEROCOPY_LAZY=1` | which zero-copy pools get their buffer only when the GPU first uses them (vk_pool_of, pool_back: a slab's slot or a kept buffer as at creation; until then the … |
 | `DM_GPU_TURBO=auto` | "auto" or 1: ask the GPU for its high clocks while the game is GPU-bound; "need": only while the game is held below its target; unset or 0 = no |
 | `DM_FPS_PIN=40` | pin the governor at 60, 40 or 30 fps; 0 = no pin |
 
@@ -53,4 +52,4 @@ Read the profile's porting log in the comment header of [`android.tsv`](android.
 ## Quirks and known issues
 
 - **work in progress**: some effects and models don't draw yet.
-- **Low memory on 8 GB devices**: the game quit without a message after 20-75 minutes on the Odin 2 Portal (8 GB): Android's low-memory killer, at 5.6-6.2 GB. The profile now gives the large GPU pools their memory only when the GPU first uses them (`DM_VK_ZEROCOPY_LAZY=1`, about 0.5 GB less). Close other apps before playing.
+- **Low memory on 8 GB devices**: the game quit without a message after 20-75 minutes on the Odin 2 Portal (8 GB): Android's low-memory killer, at 5.6-6.2 GB. Close other apps before playing, save often, and restart the game every 40 minutes or so; the cause is still being measured.
