@@ -14,7 +14,7 @@ typedef int pthread_mutex_t;
 typedef struct { int depth,stencil,vk,compressed,dec; } vkfmt_t;
 typedef struct vkimg {
     uint64_t pool,used,pkg_used,pkg_vgen,pkg_stamp,pkg_seen,pkg_hash;
-    int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,pkg_nohash,gpu_w;
+    int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,pkg_nohash,pkg_hmiss,gpu_w;
     const void *pkg_span,*pkg_mem,*lin_mem;size_t pkg_len,lin_len;
     void *img,*mem,*sub,*full;
     struct vkimg *bc_draw; void *bc_tex; // No compressed-format stand-in in this family fixture.
@@ -52,6 +52,7 @@ static const char *g_pkg_part_env;
 static int last_since_set;
 static const char *fixture_getenv(const char *name) {
     if (!strcmp(name, "DM_VK_PKG_PART")) return g_pkg_part_env;
+    if (!strcmp(name, "DM_VK_PKG_SAME")) return "1";
     return getenv(name);
 }
 static void pkg_upload(vkimg_t *im,const tex_t *t,const vkfmt_t *f,int track_writes,const uint64_t *since) {
@@ -186,6 +187,15 @@ int main(void) {
     part_im->gpu_w=1;storage[0]=0x44;dirty_stamp++;
     assert(vk_tex_(&pkg)==part_im && !last_since_set);
     g_pkg_part_env=NULL;
+    storage[0]=0x83;
+    // DM_VK_PKG_SAME: written pages holding the last upload's bytes keep the image; bytes that differed twice skip the check
+    reset();storage[0]=0x83;
+    vkimg_t *same_im=vk_tex_(&pkg);unsigned up0=uploads;
+    dirty_stamp++;assert(vk_tex_(&pkg)==same_im && uploads==up0 && same_im->pkg_hmiss==0);
+    same_im->pkg_released=1;dirty_stamp++;assert(vk_tex_(&pkg)==same_im && uploads==up0 && !same_im->pkg_released);
+    storage[0]=0x12;dirty_stamp++;assert(vk_tex_(&pkg)==same_im && uploads==up0+1 && same_im->content==0x12 && same_im->pkg_hmiss==1);
+    storage[0]=0x13;dirty_stamp++;assert(vk_tex_(&pkg)==same_im && uploads==up0+2 && same_im->pkg_hmiss==2);
+    dirty_stamp++;assert(vk_tex_(&pkg)==same_im && uploads==up0+3);   // unchecked now: uploaded though equal
     storage[0]=0x83;
     // A real differing layout remains different even with equal formats.
     b=a;b.serial=2;b.has_layout=1;b.d.pkg_block_h=2;assert(!same(a,b));a.d.pkg_block_h=2;assert(same(a,b));

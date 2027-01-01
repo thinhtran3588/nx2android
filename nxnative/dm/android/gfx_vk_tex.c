@@ -487,6 +487,7 @@ extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' la
 // after 20 minutes) and Android's low-memory killer ended the game. A new image takes over: the images of the same pool over its memory that were not looked up in the
 // last EVICT_KEEP presents go (their memory now holds another texture; one drawn again is made and filled again). Called with g_img_mu held
 enum { EVICT_KEEP = 60 };
+static int pkg_same_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_PKG_SAME"); v = e ? atoi(e) != 0 : 1; } return v; }   // (vk_tex_)
 static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
 static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d->bc_tex); free(d); }
     if (im->fb_twin) { vkimg_t *d = im->fb_twin; vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
@@ -558,9 +559,19 @@ static vkimg_t *vk_tex_(const tex_t *t) {
                 // those lights (the character maker, cutscenes) came out black. A sparse texture has no memory at t->mem to hash (it takes the branch above)
                 if (im->gpu_w && !im->pkg_nohash && pkg_hash(t->mem, t->L.size) == im->pkg_hash) { uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); im->pkg_stamp = s0; im->pkg_released = 0;
                     static int nl; if (nl++ < 16) VKLOG("texture %ux%u nvn format %#x at %p: its pages were written, its bytes are as uploaded and the GPU wrote it: kept", t->d.width, t->d.height, t->d.format, (const void *)t->mem); }
-                else {   // DM_VK_PKG_PART=1 (profile env row; live, default 0): only the levels and layers written since; a GPU-written image whole (the GPU's levels and layers are not the storage's)
-                    const char *pe = getenv("DM_VK_PKG_PART"); uint64_t old = im->pkg_stamp;
-                    pkg_upload(im, t, f, 1, !im->gpu_w && pe && atoi(pe) ? &old : NULL);
+                else {
+                    // DM_VK_PKG_SAME (default 1): written pages, or a released protection, often hold the bytes of the last whole upload again (Xenoblade Chronicles 3
+                    // streams textures back into the same memory; its slow presents took 60-100 MB of deswizzling in one replay). Hashed first (after protecting, so a
+                    // write racing the hash is newer than the stamp) and kept when equal; an image whose bytes differed twice is uploaded again without the check
+                    int kept = 0;
+                    if (!im->gpu_w && !im->pkg_nohash && im->pkg_hmiss < 2 && pkg_same_on()) {
+                        uint64_t s0 = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);
+                        if (pkg_hash(t->mem, t->L.size) == im->pkg_hash) { im->pkg_stamp = s0; im->pkg_released = 0; im->pkg_hmiss = 0; kept = 1; }
+                        else im->pkg_hmiss++;
+                    }
+                    // DM_VK_PKG_PART=1 (profile env row; live, default 0): only the levels and layers written since; a GPU-written image whole (the GPU's levels and layers are not the storage's)
+                    const char *pe = kept ? NULL : getenv("DM_VK_PKG_PART"); uint64_t old = im->pkg_stamp;
+                    if (!kept) pkg_upload(im, t, f, 1, !im->gpu_w && pe && atoi(pe) ? &old : NULL);
                 }
             }
             im->pkg_seen = now;
